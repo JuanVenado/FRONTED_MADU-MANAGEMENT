@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { LogOut } from 'lucide-react'
+import { LogOut, UserPlus } from 'lucide-react'
 import CatalogManagement from './Catalogs.jsx'
 import Login from './Login.jsx'
 import { signOut } from './api/auth.js'
@@ -13,6 +13,7 @@ import ViewShell from './views/ViewShell.jsx'
 import DashboardView from './views/DashboardView.jsx'
 import InventoryMovements from './views/MovementsView.jsx'
 import SettingsView from './views/SettingsView.jsx'
+import AuditView from './views/AuditView.jsx'
 import './App.css'
 import './Login.css'
 import './Management.css'
@@ -30,6 +31,7 @@ const viewPaths = {
   'Usuarios y roles': '/usuarios',
   'Nuevo usuario': '/usuarios/nuevo',
   'Reportes y Auditoría': '/reportes',
+  Auditoría: '/reportes/auditoria',
   'Existencias y reportes': '/reportes',
   Configuración: '/configuracion',
 }
@@ -45,6 +47,14 @@ function RequireSession({ session }) {
 
   if (!session) {
     return <Navigate to="/login" replace state={{ from: location }} />
+  }
+
+  return <Outlet />
+}
+
+function RequireAdmin({ session }) {
+  if (session?.rol !== 'administrador') {
+    return <Navigate to="/panel" replace state={{ forbidden: true }} />
   }
 
   return <Outlet />
@@ -74,7 +84,11 @@ function App() {
 
   const handleUnauthorized = useCallback((error) => {
     removeStoredSession()
-    setSessionError(error.message)
+    setSessionError(
+      error?.message && error.message !== 'Autenticación requerida.'
+        ? error.message
+        : 'Tu sesión expiró o fue revocada. Inicia sesión de nuevo.',
+    )
     setSession(null)
   }, [])
 
@@ -116,15 +130,20 @@ function App() {
     onNavigate: (label) => navigate(viewPaths[label] ?? '/panel'),
     profileName: session?.nombre ?? '',
     rol: session?.rol,
-    sessionError: logoutError,
+    sessionError: location.state?.forbidden
+      ? 'No tienes permiso para acceder a esta sección.'
+      : logoutError,
     topbarActions: (
       <>
         {session?.rol === 'administrador' && (
-          <button className="session-logout" type="button" onClick={() => navigate('/usuarios/nuevo')}>Registrar usuario</button>
+          <button aria-label="Registrar usuario" className="session-logout" type="button" onClick={() => navigate('/usuarios/nuevo')}>
+            <UserPlus size={15} aria-hidden="true" />
+            <span className="top-action-label">Registrar usuario</span>
+          </button>
         )}
         <button className="session-logout" type="button" onClick={handleLogout} disabled={logoutPending}>
           <LogOut size={15} aria-hidden="true" />
-          {logoutPending ? 'Cerrando sesión…' : 'Cerrar sesión'}
+          <span className="top-action-label">{logoutPending ? 'Cerrando sesión…' : 'Cerrar sesión'}</span>
         </button>
       </>
     ),
@@ -182,29 +201,32 @@ function App() {
             </InventoryModule>
           )}
         />
-        <Route
-          path="/usuarios"
-          element={(
-            <InventoryModule activeItem="Usuarios y permisos" title="Usuarios y permisos" viewProps={viewProps}>
-              <UserManagement {...apiProps} />
-            </InventoryModule>
-          )}
-        />
-        <Route
-          path="/usuarios/nuevo"
-          element={session?.rol === 'administrador'
-            ? <RegistroUsuario token={session.token} onClose={() => navigate('/usuarios')} />
-            : <Navigate to="/usuarios" replace />}
-        />
+        <Route element={<RequireAdmin session={session} />}>
+          <Route
+            path="/usuarios"
+            element={(
+              <InventoryModule activeItem="Usuarios y permisos" title="Usuarios y permisos" viewProps={viewProps}>
+                <UserManagement {...viewProps} {...apiProps} />
+              </InventoryModule>
+            )}
+          />
+          <Route
+            path="/usuarios/nuevo"
+            element={<RegistroUsuario token={session?.token} onClose={() => navigate('/usuarios')} onUnauthorized={handleUnauthorized} />}
+          />
+        </Route>
         <Route
           path="/reportes"
           element={(
             <InventoryModule activeItem="Reportes y Auditoría" title="Existencias y reportes" viewProps={viewProps}>
-              <InventoryReports {...apiProps} />
+              <InventoryReports {...viewProps} {...apiProps} />
             </InventoryModule>
           )}
         />
-        <Route path="/configuracion" element={<SettingsView {...viewProps} token={session?.token} onMfaEnabled={clearSession} />} />
+        <Route element={<RequireAdmin session={session} />}>
+          <Route path="/reportes/auditoria" element={<AuditView {...viewProps} {...apiProps} />} />
+        </Route>
+        <Route path="/configuracion" element={<SettingsView {...viewProps} api={api} token={session?.token} onMfaEnabled={clearSession} onUnauthorized={handleUnauthorized} />} />
         <Route path="*" element={<Navigate to="/movimientos" replace />} />
       </Route>
     </Routes>

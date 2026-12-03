@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { listarRoles, registrarUsuario } from './api/auth.js'
+import { reportarError } from './inventario/errores.js'
 
-export default function RegistroUsuario({ token, onClose }) {
+export default function RegistroUsuario({ token, onClose, onUnauthorized }) {
   const [roles, setRoles] = useState([])
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -9,11 +10,13 @@ export default function RegistroUsuario({ token, onClose }) {
 
   useEffect(() => {
     const control = new AbortController()
-    listarRoles(token, control.signal).then(setRoles).catch((error) => {
-      if (!control.signal.aborted) setError(error.message)
+    listarRoles(token, control.signal).then((data) => {
+      if (!control.signal.aborted) setRoles(data)
+    }).catch((error) => {
+      if (!control.signal.aborted) reportarError(error, onUnauthorized, setError)
     })
     return () => control.abort()
-  }, [token])
+  }, [token, onUnauthorized])
 
   async function submit(event) {
     event.preventDefault()
@@ -25,7 +28,7 @@ export default function RegistroUsuario({ token, onClose }) {
     try {
       setUsuario(await registrarUsuario(token, datos))
     } catch (error) {
-      setError(error.message)
+      reportarError(error, onUnauthorized, setError)
     } finally {
       setPending(false)
     }

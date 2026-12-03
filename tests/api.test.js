@@ -111,6 +111,93 @@ test('los catálogos usan los verbos de lectura, edición y baja de Laravel', as
   ])
 })
 
+test('las sesiones usan los endpoints documentados para listar y revocar tokens', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, method: options.method ?? 'GET', token: options.headers.Authorization })
+    return Response.json({ success: true, data: url.endsWith('/sesiones') ? [] : null })
+  })
+
+  const sesiones = crearApiInventario('token-de-prueba').sesiones
+  await sesiones.listar()
+  await sesiones.cerrar(42)
+  await sesiones.cerrarOtras()
+
+  assert.deepEqual(calls, [
+    { url: '/api/sesiones', method: 'GET', token: 'Bearer token-de-prueba' },
+    { url: '/api/sesiones/42', method: 'DELETE', token: 'Bearer token-de-prueba' },
+    { url: '/api/sesiones/otras', method: 'DELETE', token: 'Bearer token-de-prueba' },
+  ])
+})
+
+test('los filtros de productos y movimientos se envían como query params documentados', async (t) => {
+  const urls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(url)
+    return Response.json({ success: true, data: [] })
+  })
+
+  const api = crearApiInventario('token-de-prueba')
+  await api.productos.buscar({ codigo: 'M-1', categoria_id: 3, estado: '' })
+  await api.movimientos.buscar({ producto_id: 4, tipo: 'salida', fecha_inicio: '2026-12-01', fecha_fin: '2026-12-03' })
+
+  assert.equal(urls[0], '/api/productos?codigo=M-1&categoria_id=3')
+  assert.equal(urls[1], '/api/movimientos?producto_id=4&tipo=salida&fecha_inicio=2026-12-01&fecha_fin=2026-12-03')
+})
+
+test('la consulta paginada de auditorías conserva data, meta y links del contrato', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/auditorias?page=2&per_page=25')
+    assert.equal(options.headers.Authorization, 'Bearer token-de-prueba')
+    return Response.json({
+      success: true,
+      data: [{ id: 8, usuario: 2 }],
+      meta: { current_page: 2, last_page: 4, per_page: 25, total: 76 },
+      links: { previous: '/api/auditorias?page=1', next: '/api/auditorias?page=3' },
+    })
+  })
+
+  const resultado = await crearApiInventario('token-de-prueba').auditorias.listar({ page: 2, per_page: 25 })
+  assert.deepEqual(resultado, {
+    data: [{ id: 8, usuario: 2 }],
+    meta: { current_page: 2, last_page: 4, per_page: 25, total: 76 },
+    links: { previous: '/api/auditorias?page=1', next: '/api/auditorias?page=3' },
+  })
+})
+
+test('el resumen de inventario se consulta por el periodo documentado', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, '/api/reportes/inventario?fecha_inicio=2026-12-01&fecha_fin=2026-12-31')
+    return Response.json({ success: true, data: { movimientos: { entradas: 2 } } })
+  })
+
+  const resultado = await crearApiInventario('token-de-prueba').reportes.inventario({
+    fecha_inicio: '2026-12-01',
+    fecha_fin: '2026-12-31',
+  })
+  assert.deepEqual(resultado, { movimientos: { entradas: 2 } })
+})
+
+test('las asociaciones proveedor-producto usan las rutas y verbos documentados', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options.method ?? 'GET'])
+    return Response.json({ success: true, data: [] })
+  })
+  const api = crearApiInventario('token-de-prueba')
+  await api.productos.proveedores(3)
+  await api.productos.asociarProveedor(3, 5)
+  await api.productos.retirarProveedor(3, 5)
+  await api.proveedores.productos(5)
+
+  assert.deepEqual(calls, [
+    ['/api/productos/3/proveedores', 'GET'],
+    ['/api/productos/3/proveedores/5', 'PUT'],
+    ['/api/productos/3/proveedores/5', 'DELETE'],
+    ['/api/proveedores/5/productos', 'GET'],
+  ])
+})
+
 test('los errores de validación conservan el código HTTP y los mensajes por campo', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     success: false,

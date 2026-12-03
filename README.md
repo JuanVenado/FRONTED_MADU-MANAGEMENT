@@ -12,7 +12,15 @@ La sesión usa `sessionStorage` para conservar el token al recargar la pestaña;
 
 El rol se recibe en el login. El administrador puede gestionar productos, catálogos, usuarios y ajustes; los demás roles consultan el inventario y registran entradas/salidas. Laravel vuelve a validar estos permisos en cada operación.
 
-El panel calcula sus indicadores a partir de productos y movimientos de Laravel. Proveedores, productos, catálogos y usuarios consultan y guardan mediante la API; los reportes consultan datos reales y aplican sus filtros en el frontend. Configuración permite administrar la verificación en dos pasos de la cuenta. Laravel no expone órdenes de compra en este alcance, por lo que la pantalla de muestra fue retirada en lugar de presentarla como funcional.
+El panel calcula sus indicadores a partir de productos y movimientos de Laravel. Proveedores, productos, catálogos y usuarios consultan y guardan mediante la API; el reporte de inventario se consulta por periodo y agrupa cantidades sin mezclar unidades base. Configuración permite administrar sesiones, verificación en dos pasos y recuperación de la cuenta. Laravel no expone órdenes de compra en este alcance, por lo que la pantalla de muestra fue retirada en lugar de presentarla como funcional.
+
+## Integraciones pendientes del backend
+
+Las pantallas de sesiones, auditoría, asociaciones producto-proveedor, filtros de inventario y resumen por periodo usan los contratos publicados en las PR abiertas del backend: [sesiones (PR #21)](https://github.com/JuanVenado/BACKEND_MADU-MANAGEMENT/pull/21), [auditoría (PR #22)](https://github.com/JuanVenado/BACKEND_MADU-MANAGEMENT/pull/22), [proveedores (PR #23)](https://github.com/JuanVenado/BACKEND_MADU-MANAGEMENT/pull/23), [filtros (PR #24)](https://github.com/JuanVenado/BACKEND_MADU-MANAGEMENT/pull/24) e [inventario por periodo (PR #25)](https://github.com/JuanVenado/BACKEND_MADU-MANAGEMENT/pull/25). Esas rutas deben estar desplegadas para probar la integración completa.
+
+El contrato de auditoría admite paginación con `page` y `per_page`, pero aún no documenta filtros remotos; por ahora, los filtros de usuario, operación y fechas solo se aplican a la página cargada. La búsqueda global requiere que el backend publique y documente esos parámetros.
+
+Valida los cambios del frontend con `npm ci`, `npm run lint`, `npm run build` y `node --test`.
 
 La foto de almacén de la pantalla de acceso proviene del [prototipo de MADU](https://www.figma.com/proto/QooH8XDGz8NV638pHfENwx/MADU_Project?node-id=10-2).
 

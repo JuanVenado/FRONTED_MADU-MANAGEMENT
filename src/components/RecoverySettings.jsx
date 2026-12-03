@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { confirmarContacto, consultarRecuperacion, enviarVerificacion, guardarPregunta } from '../api/recuperacion.js'
+import { reportarError } from '../inventario/errores.js'
 
-export default function RecoverySettings({ token }) {
+export default function RecoverySettings({ token, onUnauthorized }) {
   const [settings, setSettings] = useState(null)
   const [channel, setChannel] = useState(null)
   const [pending, setPending] = useState(false)
@@ -12,9 +13,11 @@ export default function RecoverySettings({ token }) {
     const controller = new AbortController()
     consultarRecuperacion(token, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setSettings(data) })
-      .catch((failure) => { if (!controller.signal.aborted) setError(failure.message) })
+      .catch((failure) => {
+        if (!controller.signal.aborted) reportarError(failure, onUnauthorized, setError)
+      })
     return () => controller.abort()
-  }, [token])
+  }, [token, onUnauthorized])
 
   async function submit(event, action) {
     event.preventDefault()
@@ -40,7 +43,7 @@ export default function RecoverySettings({ token }) {
       }
       form.reset()
     } catch (failure) {
-      setError(failure.message)
+      reportarError(failure, onUnauthorized, setError)
     } finally {
       setPending(false)
     }

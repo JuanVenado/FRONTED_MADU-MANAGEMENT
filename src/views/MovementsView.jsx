@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Check, RefreshCw } from 'lucide-react'
+import { Check, RefreshCw, Search } from 'lucide-react'
 import { reportarError, mensajeCampo } from '../inventario/errores.js'
+import { filtrarMovimientos } from '../inventario/filtros.js'
 
 const nombreTipo = { entrada: 'Entrada', salida: 'Salida', ajuste: 'Ajuste' }
 
@@ -21,11 +22,28 @@ export default function InventoryMovements({ api, onUnauthorized, rol }) {
   const [cantidad, setCantidad] = useState('1')
   const [motivo, setMotivo] = useState('')
   const [referencia, setReferencia] = useState('')
+  const [filtros, setFiltros] = useState({
+    productoId: '',
+    usuario: '',
+    tipoFiltro: '',
+    presentacionId: '',
+    desde: '',
+    hasta: '',
+    busqueda: '',
+  })
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState('')
   const [resultado, setResultado] = useState(null)
   const [errorMovimiento, setErrorMovimiento] = useState(null)
+
+  const filtrosApi = {
+    producto_id: filtros.productoId,
+    presentacion_id: filtros.presentacionId,
+    tipo: filtros.tipoFiltro,
+    fecha_inicio: filtros.desde,
+    fecha_fin: filtros.hasta,
+  }
 
   async function cargarDatos(signal, mostrarCarga = false) {
     if (mostrarCarga) setCargando(true)
@@ -33,7 +51,7 @@ export default function InventoryMovements({ api, onUnauthorized, rol }) {
     try {
       const [listaProductos, listaMovimientos] = await Promise.all([
         api.productos.listar(signal),
-        api.movimientos.listar(signal),
+        api.movimientos.buscar(filtrosApi, signal),
       ])
       setProductos(listaProductos)
       setMovimientos(listaMovimientos)
@@ -75,12 +93,31 @@ export default function InventoryMovements({ api, onUnauthorized, rol }) {
 
     void cargarInicial()
     return () => controlador.abort()
-  }, [api, onUnauthorized])
+  }, [api, onUnauthorized, filtros.productoId, filtros.presentacionId, filtros.tipoFiltro, filtros.desde, filtros.hasta])
 
   const productosActivos = productos.filter((producto) => producto.activo)
   const producto = productosActivos.find((item) => String(item.id) === productoId)
   const presentaciones = (producto?.presentaciones ?? []).filter((item) => item.activo)
   const asignacion = presentaciones.find((item) => String(item.id) === asignacionId) ?? presentaciones[0]
+  const todasPresentaciones = productos.flatMap((item) => item.presentaciones ?? [])
+    .filter((item, index, lista) => lista.findIndex((opcion) => String(opcion.presentacion_id) === String(item.presentacion_id)) === index)
+  const movimientosFiltrados = filtrarMovimientos(movimientos, {
+    busqueda: filtros.busqueda,
+    tipo: filtros.tipoFiltro,
+    desde: filtros.desde,
+    hasta: filtros.hasta,
+    productoId: filtros.productoId,
+    presentacionId: filtros.presentacionId,
+    usuario: filtros.usuario,
+  })
+
+  function cambiarFiltro(event) {
+    setFiltros((actuales) => ({ ...actuales, [event.target.name]: event.target.value }))
+  }
+
+  function limpiarFiltros() {
+    setFiltros({ productoId: '', usuario: '', tipoFiltro: '', presentacionId: '', desde: '', hasta: '', busqueda: '' })
+  }
 
   async function guardarMovimiento(event) {
     event.preventDefault()
@@ -228,18 +265,28 @@ export default function InventoryMovements({ api, onUnauthorized, rol }) {
 
         <section className="management-card movement-history">
           <div className="card-title-row">
-            <div><h2>Últimos movimientos</h2><p>El saldo posterior se obtiene de la respuesta del API.</p></div>
+            <div><h2>Historial de movimientos</h2><p>El saldo posterior se obtiene de la respuesta del API.</p></div>
+          </div>
+          <div className="movement-filters">
+            <label className="search-control"><Search size={16} aria-hidden="true" /><input aria-label="Buscar folio, referencia o movimiento" name="busqueda" onChange={cambiarFiltro} placeholder="Folio o referencia" value={filtros.busqueda} /></label>
+            <label className="form-field"><span>Producto</span><select name="productoId" onChange={cambiarFiltro} value={filtros.productoId}><option value="">Todos</option>{productos.map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}</select></label>
+            <label className="form-field"><span>Usuario</span><select name="usuario" onChange={cambiarFiltro} value={filtros.usuario}><option value="">Todos</option>{[...new Set(movimientos.map((item) => item.usuario).filter(Boolean))].map((nombre) => <option key={nombre} value={nombre}>{nombre}</option>)}</select></label>
+            <label className="form-field"><span>Tipo</span><select name="tipoFiltro" onChange={cambiarFiltro} value={filtros.tipoFiltro}><option value="">Todos</option><option value="entrada">Entrada</option><option value="salida">Salida</option><option value="ajuste">Ajuste</option></select></label>
+            <label className="form-field"><span>Presentación</span><select name="presentacionId" onChange={cambiarFiltro} value={filtros.presentacionId}><option value="">Todas</option>{todasPresentaciones.map((item) => <option key={item.presentacion_id} value={item.presentacion_id}>{item.nombre}</option>)}</select></label>
+            <label className="form-field"><span>Desde</span><input name="desde" onChange={cambiarFiltro} type="date" value={filtros.desde} /></label>
+            <label className="form-field"><span>Hasta</span><input name="hasta" onChange={cambiarFiltro} type="date" value={filtros.hasta} /></label>
+            {Object.values(filtros).some(Boolean) && <button className="text-button" onClick={limpiarFiltros} type="button">Limpiar filtros</button>}
           </div>
           {cargando ? (
             <p className="empty-state" role="status">Cargando historial…</p>
-          ) : movimientos.length === 0 ? (
-            <p className="empty-state">Todavía no hay movimientos registrados.</p>
+          ) : movimientosFiltrados.length === 0 ? (
+            <p className="empty-state">{movimientos.length === 0 ? 'Todavía no hay movimientos registrados.' : 'No hay movimientos que coincidan con los filtros seleccionados.'}</p>
           ) : (
             <div className="table-scroll">
               <table className="data-table">
                 <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th>Saldo posterior</th></tr></thead>
                 <tbody>
-                  {movimientos.slice(0, 10).map((item) => (
+                  {movimientosFiltrados.slice(0, 10).map((item) => (
                     <tr key={item.id}>
                       <td>{item.fecha}</td>
                       <td><strong>{item.producto}</strong><small>{item.folio}</small></td>

@@ -1,5 +1,14 @@
 import { solicitar } from './cliente.js'
 
+function rutaConFiltros(ruta, filtros = {}) {
+  const parametros = new URLSearchParams()
+  Object.entries(filtros).forEach(([clave, valor]) => {
+    if (valor !== '' && valor != null) parametros.set(clave, String(valor))
+  })
+  const query = parametros.toString()
+  return query ? `${ruta}?${query}` : ruta
+}
+
 export function crearApiInventario(token) {
   if (typeof token !== 'string' || !token.trim()) {
     throw new TypeError('Se requiere un token para consultar el inventario.')
@@ -21,6 +30,12 @@ export function crearApiInventario(token) {
   return {
     productos: {
       ...recurso('/productos'),
+      buscar: (filtros, signal) => pedir(rutaConFiltros('/productos', filtros), { signal }),
+      proveedores: (productoId, signal) => pedir(`${rutaConId('/productos', productoId)}/proveedores`, { signal }),
+      asociarProveedor: (productoId, proveedorId) =>
+        pedir(`${rutaConId('/productos', productoId)}/proveedores/${encodeURIComponent(proveedorId)}`, { metodo: 'PUT' }),
+      retirarProveedor: (productoId, proveedorId) =>
+        pedir(`${rutaConId('/productos', productoId)}/proveedores/${encodeURIComponent(proveedorId)}`, { metodo: 'DELETE' }),
       guardarPresentacion: (productoId, presentacionId, factor) =>
         pedir(`${rutaConId('/productos', productoId)}/presentaciones/${encodeURIComponent(presentacionId)}`, {
           metodo: 'PUT',
@@ -29,12 +44,29 @@ export function crearApiInventario(token) {
     },
     movimientos: {
       listar: (signal) => pedir('/movimientos', { signal }),
+      buscar: (filtros, signal) => pedir(rutaConFiltros('/movimientos', filtros), { signal }),
       obtener: (id, signal) => pedir(rutaConId('/movimientos', id), { signal }),
       registrar: (datos) => pedir('/movimientos', { metodo: 'POST', datos }),
     },
+    reportes: {
+      inventario: (filtros, signal) =>
+        pedir(rutaConFiltros('/reportes/inventario', filtros), { signal }),
+    },
+    auditorias: {
+      listar: (filtros, signal) =>
+        pedir(rutaConFiltros('/auditorias', filtros), { signal, incluirPaginacion: true }),
+    },
+    proveedores: {
+      ...recurso('/proveedores'),
+      productos: (proveedorId, signal) => pedir(`${rutaConId('/proveedores', proveedorId)}/productos`, { signal }),
+    },
+    sesiones: {
+      listar: (signal) => pedir('/sesiones', { signal }),
+      cerrar: (id) => pedir(rutaConId('/sesiones', id), { metodo: 'DELETE' }),
+      cerrarOtras: () => pedir('/sesiones/otras', { metodo: 'DELETE' }),
+    },
     categorias: recurso('/categorias'),
     unidades: recurso('/unidades'),
-    proveedores: recurso('/proveedores'),
     presentaciones: recurso('/presentaciones'),
     roles: {
       listar: (signal) => pedir('/roles', { signal }),

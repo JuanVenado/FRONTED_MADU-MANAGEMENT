@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { configurarMfa, confirmarMfa, consultarMfa } from '../api/auth.js'
+import { reportarError } from '../inventario/errores.js'
 
-export default function MfaSettings({ token, onEnabled }) {
+export default function MfaSettings({ token, onEnabled, onUnauthorized }) {
   const [status, setStatus] = useState(null)
   const [secret, setSecret] = useState(null)
   const [error, setError] = useState('')
@@ -12,9 +13,11 @@ export default function MfaSettings({ token, onEnabled }) {
     const controller = new AbortController()
     consultarMfa(token, controller.signal)
       .then(({ activo }) => { if (!controller.signal.aborted) setStatus(activo) })
-      .catch((failure) => { if (!controller.signal.aborted) setError(failure.message) })
+      .catch((failure) => {
+        if (!controller.signal.aborted) reportarError(failure, onUnauthorized, setError)
+      })
     return () => controller.abort()
-  }, [token, attempt])
+  }, [token, attempt, onUnauthorized])
 
   async function submit(event) {
     event.preventDefault()
@@ -34,7 +37,7 @@ export default function MfaSettings({ token, onEnabled }) {
       }
     } catch (failure) {
       if (failure.status === 410) setSecret(null)
-      setError(failure.message)
+      reportarError(failure, onUnauthorized, setError)
     } finally {
       setPending(false)
     }

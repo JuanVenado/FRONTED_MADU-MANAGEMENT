@@ -12,7 +12,14 @@ export class ErrorApi extends Error {
 
 export async function solicitar(
   ruta,
-  { metodo = 'GET', token, datos, signal, mensajeError = 'No se pudo completar la solicitud.' } = {},
+  {
+    metodo = 'GET',
+    token,
+    datos,
+    signal,
+    mensajeError = 'No se pudo completar la solicitud.',
+    incluirPaginacion = false,
+  } = {},
 ) {
   const headers = { Accept: 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
@@ -47,6 +54,10 @@ export async function solicitar(
       errores,
       data: json?.data,
     })
+  }
+
+  if (incluirPaginacion) {
+    return { data: json.data, meta: json.meta, links: json.links }
   }
 
   return json.data

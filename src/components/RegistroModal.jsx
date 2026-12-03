@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Layers, Package, Ruler, Tags, Truck, X } from 'lucide-react'
 import { mensajeCampo, reportarError } from '../inventario/errores.js'
+import { calcularCambiosProveedores } from '../inventario/proveedores.js'
 import './RegistroModal.css'
 
 const CONFIGURACIONES = {
@@ -122,17 +123,22 @@ function RegistroModalContenido({
   categoriasIniciales,
   unidadesIniciales,
   presentacionesIniciales,
+  proveedoresIniciales,
 }) {
   const config = CONFIGURACIONES[tipo]
   const IconoModal = config.icono
+  const registroId = registro?.id ?? null
+  const tieneRegistro = registroId !== null
   const necesitaCatalogosProducto =
     tipo === 'productos' &&
-    (!categoriasIniciales || !unidadesIniciales || (Boolean(registro) && !presentacionesIniciales))
+    (!categoriasIniciales || !unidadesIniciales || !proveedoresIniciales || (tieneRegistro && !presentacionesIniciales))
+  const necesitaProveedoresAsociados = tipo === 'productos' && tieneRegistro
 
   const [catalogos, setCatalogos] = useState(() => ({
     categorias: filtrarActivos(categoriasIniciales),
     unidades: filtrarActivos(unidadesIniciales),
     presentaciones: filtrarActivos(presentacionesIniciales),
+    proveedores: filtrarActivos(proveedoresIniciales),
   }))
   const [formulario, setFormulario] = useState(() =>
     crearEstadoInicial(tipo, registro, {
@@ -141,13 +147,21 @@ function RegistroModalContenido({
     }),
   )
   const [detalleProducto, setDetalleProducto] = useState(registro)
+  const [proveedoresAsociados, setProveedoresAsociados] = useState(registro?.proveedores ?? [])
+  const [proveedorId, setProveedorId] = useState('')
+  const [productoPersistido, setProductoPersistido] = useState(null)
   const [presentacionId, setPresentacionId] = useState('')
   const [factor, setFactor] = useState('1')
+  const [asociacionesCargadas, setAsociacionesCargadas] = useState(!necesitaProveedoresAsociados)
+  const [cargandoAsociaciones, setCargandoAsociaciones] = useState(necesitaProveedoresAsociados)
+  const [errorAsociaciones, setErrorAsociaciones] = useState('')
+  const [intentoAsociaciones, setIntentoAsociaciones] = useState(0)
   const [cargandoOpciones, setCargandoOpciones] = useState(necesitaCatalogosProducto)
   const [guardando, setGuardando] = useState(false)
   const [guardandoPresentacion, setGuardandoPresentacion] = useState(false)
   const [error, setError] = useState('')
   const [errorApi, setErrorApi] = useState(null)
+  const [avisoParcial, setAvisoParcial] = useState('')
 
   useEffect(() => {
     if (!necesitaCatalogosProducto) return
@@ -158,19 +172,21 @@ function RegistroModalContenido({
     Promise.all([
       categoriasIniciales ? Promise.resolve(categoriasIniciales) : api.categorias.listar(controlador.signal),
       unidadesIniciales ? Promise.resolve(unidadesIniciales) : api.unidades.listar(controlador.signal),
-      presentacionesIniciales || !registro
+      presentacionesIniciales || !tieneRegistro
         ? Promise.resolve(presentacionesIniciales ?? [])
         : api.presentaciones.listar(controlador.signal),
+      proveedoresIniciales ? Promise.resolve(proveedoresIniciales) : api.proveedores.listar(controlador.signal),
     ])
-      .then(([cats, unis, pres]) => {
+      .then(([cats, unis, pres, provs]) => {
         if (!activo) return
         const listas = {
           categorias: filtrarActivos(cats),
           unidades: filtrarActivos(unis),
           presentaciones: filtrarActivos(pres),
+          proveedores: filtrarActivos(provs),
         }
         setCatalogos(listas)
-        if (!registro) {
+        if (!tieneRegistro) {
           setFormulario((actual) => ({
             ...actual,
             categoria: actual.categoria || String(listas.categorias[0]?.id ?? ''),
@@ -195,11 +211,43 @@ function RegistroModalContenido({
     necesitaCatalogosProducto,
     api,
     onUnauthorized,
-    registro,
+    tieneRegistro,
     categoriasIniciales,
     unidadesIniciales,
     presentacionesIniciales,
+    proveedoresIniciales,
   ])
+
+  useEffect(() => {
+    if (!necesitaProveedoresAsociados) return
+
+    const controlador = new AbortController()
+    let activo = true
+
+    api.productos.proveedores(registroId, controlador.signal)
+      .then((asociados) => {
+        if (!activo) return
+        if (!Array.isArray(asociados)) throw new TypeError('La API devolvió las asociaciones con un formato inválido.')
+        setProveedoresAsociados(asociados)
+        setAsociacionesCargadas(true)
+        setErrorAsociaciones('')
+      })
+      .catch((requestError) => {
+        if (activo && requestError?.name !== 'AbortError') {
+          setAsociacionesCargadas(false)
+          setErrorAsociaciones('No se pudieron cargar las asociaciones existentes. Vuelve a intentarlo antes de guardar.')
+          reportarError(requestError, onUnauthorized, setError)
+        }
+      })
+      .finally(() => {
+        if (activo) setCargandoAsociaciones(false)
+      })
+
+    return () => {
+      activo = false
+      controlador.abort()
+    }
+  }, [api, intentoAsociaciones, necesitaProveedoresAsociados, onUnauthorized, registroId])
 
   useEffect(() => {
     const manejarTecla = (event) => {
@@ -218,6 +266,8 @@ function RegistroModalContenido({
 
   const tituloModal = registro
     ? `Editar ${registro.nombre}`
+    : productoPersistido
+      ? `Editar ${productoPersistido.nombre}`
     : tipo === 'productos'
       ? 'Registrar Nuevo Producto'
       : `Nuevo registro · ${config.titulo}`
@@ -234,20 +284,54 @@ function RegistroModalContenido({
 
   async function manejarSubmit(event) {
     event.preventDefault()
+    if (necesitaProveedoresAsociados && !asociacionesCargadas) {
+      setErrorAsociaciones('Carga las asociaciones existentes antes de guardar el producto.')
+      return
+    }
     setError('')
     setErrorApi(null)
+    setAvisoParcial('')
     setGuardando(true)
 
     const datos = construirPayload(tipo, formulario, registro)
+    let registroGuardado = false
+    let asociacionesSincronizadas = tipo !== 'productos'
+    let resultadoGuardado = null
 
     try {
-      const resultado = registro
-        ? await api[tipo].actualizar(registro.id, datos)
+      const registroExistente = registro ?? productoPersistido
+      const resultado = registroExistente
+        ? await api[tipo].actualizar(registroExistente.id, datos)
         : await api[tipo].crear(datos)
+      registroGuardado = true
+      resultadoGuardado = resultado
+
+      if (tipo === 'productos') {
+        setProductoPersistido(resultado)
+        const proveedoresActuales = await api.productos.proveedores(resultado.id)
+        if (!Array.isArray(proveedoresActuales)) {
+          throw new TypeError('La API devolvió las asociaciones con un formato inválido.')
+        }
+        const cambios = calcularCambiosProveedores(proveedoresActuales, proveedoresAsociados)
+
+        for (const proveedor of cambios.retirar) {
+          await api.productos.retirarProveedor(resultado.id, proveedor.id)
+        }
+        for (const proveedor of cambios.asociar) {
+          await api.productos.asociarProveedor(resultado.id, proveedor.id)
+        }
+        asociacionesSincronizadas = true
+      }
 
       await onGuardado?.(resultado, tipo)
       onClose()
     } catch (requestError) {
+      if (registroGuardado) {
+        setAvisoParcial(asociacionesSincronizadas
+          ? 'El registro se guardó, pero no se pudo actualizar la vista. Cierra y vuelve a cargar para confirmar los datos.'
+          : 'El producto se guardó, pero no se completaron todas las asociaciones. Vuelve a guardar para reintentar la sincronización.')
+        await onGuardado?.(resultadoGuardado, tipo)
+      }
       setErrorApi(requestError)
       reportarError(requestError, onUnauthorized, setError)
     } finally {
@@ -273,6 +357,20 @@ function RegistroModalContenido({
     } finally {
       setGuardandoPresentacion(false)
     }
+  }
+
+  function agregarProveedor() {
+    const proveedor = catalogos.proveedores.find((item) => String(item.id) === proveedorId)
+    if (!proveedor || proveedoresAsociados.some((item) => String(item.id) === String(proveedor.id))) return
+    setProveedoresAsociados((actuales) => [...actuales, proveedor])
+    setProveedorId('')
+  }
+
+  function reintentarCargaAsociaciones() {
+    setError('')
+    setErrorAsociaciones('')
+    setCargandoAsociaciones(true)
+    setIntentoAsociaciones((actual) => actual + 1)
   }
 
   return (
@@ -317,6 +415,11 @@ function RegistroModalContenido({
             {error && (
               <p className="feedback-message error modal-feedback" role="alert">
                 {error}
+              </p>
+            )}
+            {avisoParcial && (
+              <p className="feedback-message error modal-feedback" role="status">
+                {avisoParcial}
               </p>
             )}
 
@@ -391,13 +494,77 @@ function RegistroModalContenido({
             </button>
             <button
               className="primary-button"
-              disabled={guardando || cargandoOpciones || sinDependenciasProducto}
+              disabled={guardando || cargandoOpciones || cargandoAsociaciones || !asociacionesCargadas || sinDependenciasProducto}
               type="submit"
             >
               {textoBotonGuardar}
             </button>
           </div>
         </form>
+
+        {tipo === 'productos' && (
+          <div className="association-section">
+            <h3 className="modal-section-heading">PROVEEDORES ASOCIADOS</h3>
+            {cargandoAsociaciones && !asociacionesCargadas ? (
+              <p className="empty-state" role="status">Consultando asociaciones existentes…</p>
+            ) : !asociacionesCargadas ? (
+              <div>
+                <p className="feedback-message error" role="alert">{errorAsociaciones}</p>
+                <button className="secondary-button" onClick={reintentarCargaAsociaciones} type="button">Reintentar consulta</button>
+              </div>
+            ) : proveedoresAsociados.length > 0 ? (
+              <ul className="association-list">
+                {proveedoresAsociados.map((proveedor) => (
+                  <li key={proveedor.id}>
+                    <span>{proveedor.nombre}{proveedor.activo ? '' : ' (inactivo)'}</span>
+                    <button
+                      aria-label={`Quitar proveedor ${proveedor.nombre}`}
+                      className="text-button danger"
+                      disabled={guardando || cargandoAsociaciones || !asociacionesCargadas}
+                      onClick={() => setProveedoresAsociados((actuales) =>
+                        actuales.filter((item) => String(item.id) !== String(proveedor.id)))}
+                      type="button"
+                    >
+                      Quitar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="empty-state">No hay proveedores asociados.</p>}
+            <div className="association-form">
+              <label className="form-field">
+                <span>Agregar proveedor</span>
+                <select
+                  disabled={guardando || cargandoAsociaciones || !asociacionesCargadas || catalogos.proveedores.length === 0}
+                  onChange={(event) => setProveedorId(event.target.value)}
+                  value={proveedorId}
+                >
+                  <option value="">Selecciona…</option>
+                  {catalogos.proveedores
+                    .filter((item) => !proveedoresAsociados.some((asociado) => String(asociado.id) === String(item.id)))
+                    .map((item) => <option key={item.id} value={item.id}>{item.nombre}</option>)}
+                </select>
+              </label>
+              <button
+                className="secondary-button"
+                disabled={guardando || cargandoAsociaciones || !asociacionesCargadas || !proveedorId}
+                onClick={agregarProveedor}
+                type="button"
+              >
+                Agregar
+              </button>
+            </div>
+            {mensajeCampo(errorApi, 'proveedor') && (
+              <small className="field-error" role="alert">{mensajeCampo(errorApi, 'proveedor')}</small>
+            )}
+            {catalogos.proveedores.length === 0 && (
+              <p className="empty-state">No hay proveedores activos disponibles.</p>
+            )}
+            {!registro && !productoPersistido && (
+              <small>Las asociaciones se guardan al guardar el producto.</small>
+            )}
+          </div>
+        )}
 
         {tipo === 'productos' && detalleProducto && (
           <div className="modal-body modal-association-wrap">

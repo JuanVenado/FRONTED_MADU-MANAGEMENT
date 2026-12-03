@@ -185,6 +185,15 @@
   .topbar:has(.session-logout) .top-divider {
     display: none;
   }
+
+  .topbar .session-logout {
+    min-height: 34px;
+    padding: 0 7px;
+  }
+
+  .topbar .top-action-label {
+    display: none;
+  }
 }
 
 .registro-usuario .login-control select {
