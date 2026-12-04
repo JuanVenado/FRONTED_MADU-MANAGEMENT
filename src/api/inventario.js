@@ -27,6 +27,13 @@ export function crearApiInventario(token) {
     }
   }
 
+  function catalogo(ruta) {
+    return {
+      ...recurso(ruta),
+      reactivar: (id) => pedir(rutaConId(ruta, id), { metodo: 'PATCH', datos: { activo: true } }),
+    }
+  }
+
   return {
     productos: {
       ...recurso('/productos'),
@@ -57,7 +64,7 @@ export function crearApiInventario(token) {
         pedir(rutaConFiltros('/auditorias', filtros), { signal, incluirPaginacion: true }),
     },
     proveedores: {
-      ...recurso('/proveedores'),
+      ...catalogo('/proveedores'),
       productos: (proveedorId, signal) => pedir(`${rutaConId('/proveedores', proveedorId)}/productos`, { signal }),
     },
     sesiones: {
@@ -65,9 +72,9 @@ export function crearApiInventario(token) {
       cerrar: (id) => pedir(rutaConId('/sesiones', id), { metodo: 'DELETE' }),
       cerrarOtras: () => pedir('/sesiones/otras', { metodo: 'DELETE' }),
     },
-    categorias: recurso('/categorias'),
-    unidades: recurso('/unidades'),
-    presentaciones: recurso('/presentaciones'),
+    categorias: catalogo('/categorias'),
+    unidades: catalogo('/unidades'),
+    presentaciones: catalogo('/presentaciones'),
     roles: {
       listar: (signal) => pedir('/roles', { signal }),
     },

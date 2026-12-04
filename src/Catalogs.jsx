@@ -14,6 +14,8 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
   const [tipo, setTipo] = useState(tipoInicial)
   const [registros, setRegistros] = useState([])
   const [cargando, setCargando] = useState(true)
+  const [recarga, setRecarga] = useState(0)
+  const [cambiandoEstado, setCambiandoEstado] = useState(false)
   const [modalVisible, setModalVisible] = useState(false)
   const [editando, setEditando] = useState(null)
   const [error, setError] = useState('')
@@ -26,23 +28,13 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
   const cacheProductosProveedorRef = useRef(new Map())
   const esAdmin = rol === 'administrador'
 
-  async function cargar(signal) {
-    setCargando(true)
-    try {
-      setRegistros(await api[tipo].listar(signal))
-    } catch (requestError) {
-      if (requestError?.name !== 'AbortError') reportarError(requestError, onUnauthorized, setError)
-    } finally {
-      setCargando(false)
-    }
-  }
-
   useEffect(() => {
     const controlador = new AbortController()
     let activo = true
-    async function cargarInicial() {
+    async function cargar() {
       try {
-        setRegistros(await api[tipo].listar(controlador.signal))
+        const resultado = await api[tipo].listar(controlador.signal)
+        if (activo) setRegistros(resultado)
       } catch (requestError) {
         if (activo && requestError?.name !== 'AbortError') reportarError(requestError, onUnauthorized, setError)
       } finally {
@@ -50,14 +42,19 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
       }
     }
 
-    void cargarInicial()
+    void cargar()
     return () => {
       activo = false
       controlador.abort()
     }
-  }, [api, onUnauthorized, tipo])
+  }, [api, onUnauthorized, tipo, recarga])
 
   useEffect(() => () => controladorProductosRef.current?.abort(), [])
+
+  function recargar() {
+    setCargando(true)
+    setRecarga((actual) => actual + 1)
+  }
 
   function nuevoRegistro() {
     setEditando(null)
@@ -117,15 +114,22 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
     }
   }
 
-  async function desactivar(registro) {
-    if (!window.confirm(`¿Desactivar ${registro.nombre}?`)) return
+  async function cambiarEstado(registro) {
+    const accion = registro.activo ? 'desactivar' : 'reactivar'
+    const etiqueta = registro.activo ? 'Desactivar' : 'Reactivar'
+    if (!window.confirm(`¿${etiqueta} ${registro.nombre}?`)) return
 
+    setCambiandoEstado(true)
     setError('')
     try {
-      await api[tipo].desactivar(registro.id)
-      await cargar()
+      await api[tipo][accion](registro.id)
+      setRegistros((actuales) => actuales.map((actual) =>
+        actual.id === registro.id ? { ...actual, activo: !registro.activo } : actual,
+      ))
     } catch (requestError) {
       reportarError(requestError, onUnauthorized, setError)
+    } finally {
+      setCambiandoEstado(false)
     }
   }
 
@@ -143,7 +147,7 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
           <h1>{catalogos[tipo].titulo}</h1>
           <p>Consulta y administra los valores usados por productos y movimientos.</p>
         </div>
-        {esAdmin && <button className="primary-button compact" onClick={nuevoRegistro} type="button"><Plus size={16} />Nuevo registro</button>}
+        {esAdmin && <button className="primary-button compact" disabled={cambiandoEstado} onClick={nuevoRegistro} type="button"><Plus size={16} />Nuevo registro</button>}
       </header>
 
       {error && <p className="feedback-message error" role="alert">{error}</p>}
@@ -152,7 +156,7 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
         abierto={modalVisible}
         api={api}
         onClose={cerrarModal}
-        onGuardado={() => cargar()}
+        onGuardado={recargar}
         onUnauthorized={onUnauthorized}
         registro={editando}
         tipo={tipo}
@@ -164,8 +168,10 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
             <button
               aria-selected={tipo === id}
               className={`catalog-tab${tipo === id ? ' selected' : ''}`}
+              disabled={cambiandoEstado}
               key={id}
               onClick={() => {
+                if (tipo === id) return
                 controladorProductosRef.current?.abort()
                 controladorProductosRef.current = null
                 solicitudProductosRef.current += 1
@@ -173,6 +179,7 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
                 setProductosProveedor([])
                 setCargandoProductosProveedor(false)
                 setErrorProductosProveedor('')
+                setRegistros([])
                 setCargando(true)
                 setTipo(id)
                 cerrarModal()
@@ -186,8 +193,8 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
           ))}
         </div>
 
-        {cargando ? <p className="empty-state" role="status">Cargando {catalogos[tipo].titulo.toLocaleLowerCase()}…</p> : error ? null : registros.length === 0 ? (
-          <p className="empty-state">No hay registros en este catálogo.</p>
+        {cargando ? <p className="empty-state" role="status">Cargando {catalogos[tipo].titulo.toLocaleLowerCase()}…</p> : registros.length === 0 ? (
+          !error && <p className="empty-state">No hay registros en este catálogo.</p>
         ) : (
           <div className="table-scroll">
             <table className="data-table">
@@ -201,7 +208,19 @@ export default function CatalogManagement({ api, onUnauthorized, rol, tipoInicia
                       <td><span className={`status-pill ${registro.activo ? 'activo' : 'inactivo'}`}>{registro.activo ? 'Activo' : 'Inactivo'}</span></td>
                       <td className="row-actions">
                         {tipo === 'proveedores' && <button className="text-button" onClick={() => verProductos(registro)} type="button">{String(proveedorAbierto) === String(registro.id) ? 'Ocultar productos' : 'Ver productos'}</button>}
-                        {esAdmin && <><button className="text-button" onClick={() => editarRegistro(registro)} type="button">Editar</button>{registro.activo && <button className="text-button danger" onClick={() => desactivar(registro)} type="button">Desactivar</button>}</>}
+                        {esAdmin && (
+                          <>
+                            <button className="text-button" disabled={cambiandoEstado} onClick={() => editarRegistro(registro)} type="button">Editar</button>
+                            <button
+                              className={registro.activo ? 'text-button danger' : 'text-button'}
+                              disabled={cambiandoEstado}
+                              onClick={() => cambiarEstado(registro)}
+                              type="button"
+                            >
+                              {registro.activo ? 'Desactivar' : 'Reactivar'}
+                            </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                     {tipo === 'proveedores' && String(proveedorAbierto) === String(registro.id) && (

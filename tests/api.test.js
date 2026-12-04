@@ -111,6 +111,22 @@ test('los catálogos usan los verbos de lectura, edición y baja de Laravel', as
   ])
 })
 
+test('los cuatro catálogos reactivan registros con un PATCH de estado', async (t) => {
+  const llamadas = []
+  t.mock.method(globalThis, 'fetch', async (url, opciones) => {
+    llamadas.push([url, opciones.method, JSON.parse(opciones.body)])
+    return Response.json({ success: true, data: { id: 2, activo: true } })
+  })
+
+  const api = crearApiInventario('token-de-prueba')
+  const catalogos = ['categorias', 'unidades', 'proveedores', 'presentaciones']
+  for (const catalogo of catalogos) {
+    await api[catalogo].reactivar(2)
+  }
+
+  assert.deepEqual(llamadas, catalogos.map((catalogo) => [`/api/${catalogo}/2`, 'PATCH', { activo: true }]))
+})
+
 test('las sesiones usan los endpoints documentados para listar y revocar tokens', async (t) => {
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
